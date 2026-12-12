@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Echo Cartographer — 30 levels, 4 modes, 4 maze generators, a fog map that fills as you go</title>
+<meta name="description" content="Echo Cartographer: a complete maze game. 30 campaign levels in 5 realms, Endless, Time Attack and Daily Seed modes, 4 procedural maze generators, keys and locked gates, wardens, traps, power-ups, a minimap that fills as you explore, timed and scored runs with stars.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#board">Skip to the maze</a>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">◎</span>
+      <div>
+        <h1>Echo Cartographer</h1>
+        <p>30 levels · 4 modes · 4 generators · the map fills as you go</p>
+      </div>
+    </div>
+    <div id="hud" role="status" aria-label="Run status">
+      <span class="chip" id="hud-level">Level 1 · Verdant</span>
+      <span class="chip" id="hud-time">⏱ 0:00.0</span>
+      <span class="chip" id="hud-score">Score 0</span>
+      <span class="chip" id="hud-gems">◆ 0/6</span>
+      <span class="chip" id="hud-keys">🗝 0</span>
+      <span class="chip" id="hud-hearts" aria-label="Hearts">♥♥♥</span>
+      <span class="chip" id="hud-steps">Steps 0</span>
+    </div>
+    <nav id="top-actions" aria-label="Game actions">
+      <button id="btn-echo" type="button" title="Echo pulse — reveal the maze around you (Space)">Echo pulse</button>
+      <button id="btn-hint" type="button" title="Show the route for 3 seconds (H)">Hint</button>
+      <button id="btn-pause" type="button" title="Pause (P or Esc)">Pause</button>
+      <button id="btn-restart" type="button" title="Restart this maze (R)">Restart</button>
+      <button id="btn-menu" type="button" title="Back to the title screen">Menu</button>
+    </nav>
+  </header>
+
+  <main id="stage">
+    <section id="board-wrap" aria-label="Maze">
+      <canvas id="board" width="880" height="545" tabindex="0"
+        aria-label="Maze board. Move with arrow keys or W A S D, or click a corridor to walk there. Space fires an echo pulse, H shows a hint, P pauses."></canvas>
+      <div id="banner" hidden></div>
+      <div id="touchpad" aria-label="Touch controls">
+        <button type="button" data-dir="up" aria-label="Move up">▲</button>
+        <div>
+          <button type="button" data-dir="left" aria-label="Move left">◀</button>
+          <button type="button" data-dir="down" aria-label="Move down">▼</button>
+          <button type="button" data-dir="right" aria-label="Move right">▶</button>
+        </div>
+      </div>
+    </section>
+
+    <aside id="side">
+      <section class="panel" id="map-panel">
+        <h2>Cartographer's map <span id="map-pct">0% charted</span></h2>
+        <canvas id="minimap" width="264" height="168" aria-label="Minimap. Explored corridors fill in as you walk; the exit gate glows gold."></canvas>
+        <p id="objective">Find the brass key, then reach the golden gate.</p>
+        <ul id="legend">
+          <li><i class="dot you"></i>You</li>
+          <li><i class="dot gate"></i>Exit gate</li>
+          <li><i class="dot key"></i>Key</li>
+          <li><i class="dot gem"></i>Gem</li>
+          <li><i class="dot warden"></i>Warden</li>
+          <li><i class="dot trap"></i>Trap</li>
+        </ul>
+      </section>
+      <section class="panel" id="power-panel">
+        <h2>Satchel</h2>
+        <ul id="powers">
+          <li id="pow-shield">🛡 Shield — <b>none</b></li>
+          <li id="pow-boots">🥾 Swift boots — <b>off</b></li>
+          <li id="pow-freeze">❄ Time freeze — <b>ready in satchel</b></li>
+          <li id="pow-echo">◎ Echo charges — <b>3</b></li>
+        </ul>
+        <p class="keys-help">Move <kbd>WASD</kbd>/<kbd>←↑↓→</kbd> or click a corridor ·
+          <kbd>Space</kbd> echo · <kbd>H</kbd> hint · <kbd>F</kbd> freeze ·
+          <kbd>P</kbd> pause · <kbd>R</kbd> restart · <kbd>M</kbd> mute</p>
+      </section>
+      <section class="panel" id="best-panel">
+        <h2>Best runs</h2>
+        <p id="best-line">No finished run yet — chart your first maze.</p>
+        <p id="stats-line"></p>
+      </section>
+    </aside>
+  </main>
+
+  <div id="overlay" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
+    <div id="overlay-card">
+      <h2 id="overlay-title">Echo Cartographer</h2>
+      <div id="overlay-body"></div>
+    </div>
+  </div>
+  <p id="sr-status" class="sr-only" aria-live="polite"></p>
+</div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
