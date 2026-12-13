@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Echo Cartographer — 30 levels, 4 modes, 4 maze generators, a fog map that fills as you go</title>
-<meta name="description" content="Echo Cartographer: a complete maze game. 30 campaign levels in 5 realms, Endless, Time Attack and Daily Seed modes, 4 procedural maze generators, keys and locked gates, wardens, traps, power-ups, a minimap that fills as you explore, timed and scored runs with stars.">
+<title>Echo Cartographer — 30 levels, portals, portcullises, compass, rival race, blueprint map that fills as you go</title>
+<meta name="description" content="Echo Cartographer: a complete maze game. 30 campaign levels in 5 realms, Endless, Time Attack and Daily Seed modes, 4 procedural maze generators, keys and a locked EXIT, portals, lever-opened portcullises, compass needle, gem combos, a rival-ghost race bar, wardens, traps, power-ups, a blueprint minimap that fills with light as you explore, timed, stepped and scored runs graded S/A/B/C.">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -15,7 +15,7 @@
       <span class="brand-mark" aria-hidden="true">◎</span>
       <div>
         <h1>Echo Cartographer</h1>
-        <p>30 levels · 4 modes · 4 generators · the map fills as you go</p>
+        <p>30 levels · 4 modes · 4 generators · portals, portcullises, compass, rival race</p>
       </div>
     </div>
     <div id="hud" role="status" aria-label="Run status">
@@ -26,6 +26,7 @@
       <span class="chip" id="hud-keys">🗝 0</span>
       <span class="chip" id="hud-hearts" aria-label="Hearts">♥♥♥</span>
       <span class="chip" id="hud-steps">Steps 0</span>
+      <span class="chip" id="hud-combo">Combo ×1</span>
     </div>
     <nav id="top-actions" aria-label="Game actions">
       <button id="btn-echo" type="button" title="Echo pulse — reveal the maze around you (Space)">Echo pulse</button>
@@ -54,7 +55,7 @@
     <aside id="side">
       <section class="panel" id="map-panel">
         <h2>Cartographer's map <span id="map-pct">0% charted</span></h2>
-        <canvas id="minimap" width="264" height="168" aria-label="Minimap. Explored corridors fill in as you walk; the exit gate glows gold."></canvas>
+        <canvas id="minimap" width="264" height="118" aria-label="Minimap. Explored corridors fill in as you walk; the exit gate glows gold."></canvas>
         <p id="objective">Find the brass key, then reach the golden gate.</p>
         <ul id="legend">
           <li><i class="dot you"></i>You</li>
@@ -63,7 +64,14 @@
           <li><i class="dot gem"></i>Gem</li>
           <li><i class="dot warden"></i>Warden</li>
           <li><i class="dot trap"></i>Trap</li>
+          <li><i class="dot portal"></i>Portal</li>
+          <li><i class="dot gatebar"></i>Portcullis</li>
+          <li><i class="dot lever"></i>Lever</li>
         </ul>
+        <p id="compass-line">🧭 Compass → nearest key</p>
+        <p id="race-label">🏁 You 0% · Rival ghost 0%</p>
+        <div class="race-row"><span>You</span><div class="race-track"><i id="race-you"></i></div></div>
+        <div class="race-row"><span>Rival</span><div class="race-track rival"><i id="race-rival"></i></div></div>
       </section>
       <section class="panel" id="power-panel">
         <h2>Satchel</h2>
@@ -72,16 +80,16 @@
           <li id="pow-boots">🥾 Swift boots — <b>off</b></li>
           <li id="pow-freeze">❄ Time freeze — <b>ready in satchel</b></li>
           <li id="pow-echo">◎ Echo charges — <b>3</b></li>
+          <li id="pow-portal">◉ Portals — <b>step in, pop out far away</b></li>
+          <li id="pow-gate">⛓ Portcullises — <b>barred — find the lever</b></li>
         </ul>
         <p class="keys-help">Move <kbd>WASD</kbd>/<kbd>←↑↓→</kbd> or click a corridor ·
           <kbd>Space</kbd> echo · <kbd>H</kbd> hint · <kbd>F</kbd> freeze ·
           <kbd>P</kbd> pause · <kbd>R</kbd> restart · <kbd>M</kbd> mute</p>
-      </section>
-      <section class="panel" id="best-panel">
-        <h2>Best runs</h2>
         <p id="best-line">No finished run yet — chart your first maze.</p>
         <p id="stats-line"></p>
       </section>
+
     </aside>
   </main>
 

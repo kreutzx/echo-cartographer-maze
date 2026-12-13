@@ -1,15 +1,15 @@
 // Campaign structure: 30 levels in 5 realms. Each realm changes palette, generator mix and hazards,
 // so difficulty rises for a stated reason — bigger mazes, more wardens, more keys, tighter par times.
 export const THEMES = {
-  verdant: { name: 'Verdant', wall: '#2f9e6e', wallTop: '#57cc99', floor: '#10231c', floorAlt: '#143025',
+  verdant: { name: 'Verdant', wall: '#2f9e6e', wallTop: '#57cc99', floor: '#173528', floorAlt: '#1d4231',
     glow: '#80ed99', fog: '#07130e', accent: '#ffd166' },
-  ember: { name: 'Ember', wall: '#b84a2b', wallTop: '#ff8c42', floor: '#26120d', floorAlt: '#301711',
+  ember: { name: 'Ember', wall: '#b84a2b', wallTop: '#ff8c42', floor: '#381b12', floorAlt: '#46241a',
     glow: '#ffb703', fog: '#160a07', accent: '#ffe45e' },
-  frost: { name: 'Frost', wall: '#3a7ca5', wallTop: '#90e0ef', floor: '#0d1b2e', floorAlt: '#12253d',
+  frost: { name: 'Frost', wall: '#3a7ca5', wallTop: '#90e0ef', floor: '#14283f', floorAlt: '#1a3350',
     glow: '#caf0f8', fog: '#060f1c', accent: '#ffd166' },
-  void: { name: 'Void', wall: '#6d3bbf', wallTop: '#b892ff', floor: '#170f2e', floorAlt: '#1e143c',
+  void: { name: 'Void', wall: '#6d3bbf', wallTop: '#b892ff', floor: '#211544', floorAlt: '#2a1c55',
     glow: '#e0aaff', fog: '#0b0618', accent: '#80ffdb' },
-  solar: { name: 'Solar', wall: '#c98a1b', wallTop: '#ffd166', floor: '#2b1d08', floorAlt: '#38260c',
+  solar: { name: 'Solar', wall: '#c98a1b', wallTop: '#ffd166', floor: '#3d2a0e', floorAlt: '#4c3613',
     glow: '#fff3b0', fog: '#180f04', accent: '#4cc9f0' },
 };
 const REALMS = [
@@ -43,10 +43,10 @@ export const CAMPAIGN = NAMES.map((name, i) => {
   };
 });
 export const MODES = [
-  { id: 'campaign', name: 'Campaign', blurb: '30 levels, 5 realms, stars and unlocks. The full atlas.' },
-  { id: 'endless', name: 'Endless Descent', blurb: 'Maze after maze, bigger and meaner. How deep can you chart?' },
-  { id: 'timeattack', name: 'Time Attack', blurb: 'The clock counts down. Gems and hourglasses buy you seconds.' },
-  { id: 'daily', name: 'Daily Seed', blurb: 'One seeded maze a day — the same chart for every cartographer.' },
+  { id: 'campaign', icon: '🗺', name: 'Campaign', blurb: '30 levels, 5 realms, stars and unlocks. The full atlas.' },
+  { id: 'endless', icon: '🕳', name: 'Endless Descent', blurb: 'Maze after maze, bigger and meaner. How deep can you chart?' },
+  { id: 'timeattack', icon: '⏱', name: 'Time Attack', blurb: '75-second countdown. Gems +2s, hourglasses +12s. Race the rival ghost.' },
+  { id: 'daily', icon: '📅', name: 'Daily Seed', blurb: 'One seeded maze a day — the same chart for every cartographer.' },
 ];
 export function endlessLevel(depth) {
   const realm = REALMS[depth % REALMS.length];

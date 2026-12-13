@@ -1,5 +1,7 @@
 // Echo Cartographer — game state, level setup, input, warden AI, HUD and screens.
 // Modes: Campaign (30 levels), Endless Descent, Time Attack, Daily Seed.
+// Systems: keys + locked gate, echo pulse, hint route, freeze, portals, lever +
+// portcullises, compass needle, gem combo multiplier, rival-ghost race bar, stars.
 import { makeRng, dailySeed } from './rng.js';
 import { DIRS, dirByName, emptyGrid, generatorById, braid, bfs, pathTo, deadEnds } from './generators.js';
 import { CAMPAIGN, MODES, THEMES, endlessLevel, timeAttackLevel, dailyLevel } from './levels.js';
@@ -49,10 +51,47 @@ function newRun(level, mode) {
     const cell = farCells[Math.floor((i + 1) * farCells.length / (level.wardens + 1))] || farCells[0];
     if (cell) wardens.push({ x: cell.x, y: cell.y, px: cell.x, py: cell.y, dir: null, home: { x: cell.x, y: cell.y } });
   }
+  // Portal pair: two far-apart rings; stepping in one exits the other.
+  const portals = [];
+  const portalA = farCells[Math.floor(farCells.length * 0.35)];
+  if (portalA && !occupied.has(`${portalA.x},${portalA.y}`)) {
+    const fromA = bfs(grid, portalA);
+    let portalB = null, farthest = -1;
+    for (const cell of grid.cells) {
+      const d = fromA.dist.get(`${cell.x},${cell.y}`) || 0;
+      if (d > farthest && !occupied.has(`${cell.x},${cell.y}`)) { farthest = d; portalB = cell; }
+    }
+    if (portalB) {
+      portals.push({ x: portalA.x, y: portalA.y }, { x: portalB.x, y: portalB.y });
+      occupied.add(`${portalA.x},${portalA.y}`); occupied.add(`${portalB.x},${portalB.y}`);
+    }
+  }
+  // Lever + portcullises: barred shortcut cells, closed until the lever is pulled.
+  // A gate is kept only if blocking it still leaves every key and the exit reachable.
+  const keyCells = items.filter((i) => i.kind === 'key');
+  const routeCells = new Set(pathTo(bfs(grid, start), exit).map((c) => `${c.x},${c.y}`));
+  const gates = [];
+  for (const cell of rng.shuffle(grid.cells.filter((c) =>
+      !occupied.has(`${c.x},${c.y}`) && !routeCells.has(`${c.x},${c.y}`) &&
+      (fromStart.dist.get(`${c.x},${c.y}`) || 0) > 4 &&
+      DIRS.filter((d) => !c.walls[d.wall]).length >= 2))) {
+    if (gates.length >= 2) break;
+    const blocked = new Set([...gates, cell].map((g) => `${g.x},${g.y}`));
+    const reach = bfs(grid, start, blocked);
+    if (reach.dist.has(`${exit.x},${exit.y}`) && keyCells.every((k) => reach.dist.has(`${k.x},${k.y}`))) {
+      gates.push({ x: cell.x, y: cell.y }); occupied.add(`${cell.x},${cell.y}`);
+    }
+  }
+  const leverCell = ends.find((c) => !occupied.has(`${c.x},${c.y}`)) || takeFree();
+  const lever = leverCell ? { x: leverCell.x, y: leverCell.y } : null;
+  if (lever) occupied.add(`${lever.x},${lever.y}`);
   const diff = DIFFICULTY[save.settings.difficulty] || DIFFICULTY.normal;
   state = {
     level: { ...level, mode }, mode, grid, exit, items, wardens, rng,
     player: { x: start.x, y: start.y, px: start.x, py: start.y, facing: { dx: 1, dy: 0 } },
+    portals, gates, lever, gatesOpen: false, onLever: false, portalCooldownUntil: 0,
+    combo: 0, comboUntil: 0, popups: [], trail: [{ x: start.x, y: start.y }],
+    shakeUntil: 0, compass: null, chartMilestone: 0,
     explored: new Set(), particles: [], path: [], hintPath: null, hintUntil: 0,
     keysHeld: 0, gems: 0, score: 0, steps: 0, hearts: diff.hearts, hits: 0,
     shield: false, bootsUntil: 0, frozenUntil: 0, echoCharges: 3, echoUntil: 0, echoRing: null,
@@ -88,6 +127,26 @@ function burst(x, y, color, count = 14) {
   for (let i = 0; i < count; i++)
     state.particles.push({ x: x + (Math.random() - 0.5) * 0.7, y: y + (Math.random() - 0.5) * 0.7, life: 1, color });
 }
+function blockedCells(includeExit = true) {
+  const blocked = new Set();
+  if (!state.gatesOpen) for (const g of state.gates) blocked.add(`${g.x},${g.y}`);
+  if (includeExit && state.keysHeld < state.level.keys) blocked.add(`${state.exit.x},${state.exit.y}`);
+  return blocked;
+}
+function popup(x, y, text, color = '#ffd166') {
+  state.popups.push({ x, y, text, color, born: state.now });
+  if (state.popups.length > 8) state.popups.shift();
+}
+function compassTarget() {
+  const target = state.keysHeld < state.level.keys
+    ? state.items.find((i) => i.kind === 'key' && !i.taken) : state.exit;
+  if (!target) return null;
+  const result = bfs(state.grid, state.player, blockedCells());
+  const steps = result.dist.get(`${target.x},${target.y}`);
+  return { target, steps: steps === undefined ? null : steps,
+    angle: Math.atan2(target.y - state.player.y, target.x - state.player.x),
+    label: state.keysHeld < state.level.keys ? 'nearest key' : 'EXIT gate' };
+}
 function fmtTime(seconds) {
   const m = Math.floor(seconds / 60), s = seconds - m * 60;
   return `${m}:${s.toFixed(1).padStart(4, '0')}`;
@@ -115,6 +174,27 @@ function updateHud() {
   $('pow-boots').innerHTML = `🥾 Swift boots — <b>${state.bootsUntil > state.now ? 'swift!' : 'off'}</b>`;
   $('pow-freeze').innerHTML = `❄ Time freeze (F) — <b>${state.frozenUntil > state.now ? 'wardens frozen' : 'ready'}</b>`;
   $('pow-echo').innerHTML = `◎ Echo charges — <b>${state.echoCharges}</b>`;
+  $('pow-portal').innerHTML = `◉ Portals — <b>step in, pop out far away</b>`;
+  $('pow-gate').innerHTML = `⛓ Portcullises — <b>${state.gatesOpen ? 'OPEN (lever pulled)' : 'barred — find the lever'}</b>`;
+  const comboEl = $('hud-combo');
+  const comboLive = state.combo > 1 && state.comboUntil > state.now;
+  comboEl.textContent = comboLive ? `🔥 COMBO ×${Math.min(state.combo, 5)}` : 'Combo ×1';
+  comboEl.classList.toggle('hot', comboLive);
+  state.compass = compassTarget();
+  if (state.compass) {
+    const arrows = ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'];
+    const arrow = arrows[Math.round(((state.compass.angle * 180 / Math.PI) + 360) / 45) % 8];
+    $('compass-line').innerHTML = `🧭 Compass ${arrow} <b>${state.compass.label}</b>${state.compass.steps === null ? '' : ` · ${state.compass.steps} steps`}`;
+  }
+  const rivalPct = Math.min(100, Math.round(100 * state.elapsed / (level.parSeconds * 1.08)));
+  const toExit = bfs(state.grid, state.player, blockedCells(false)).dist.get(`${state.exit.x},${state.exit.y}`) ?? state.optimal;
+  const youPct = Math.min(100, Math.round(100 * (0.45 * state.keysHeld / Math.max(1, level.keys)
+    + 0.55 * Math.max(0, 1 - toExit / Math.max(1, state.optimal)))));
+  $('race-you').style.width = `${youPct}%`;
+  $('race-rival').style.width = `${rivalPct}%`;
+  $('race-label').textContent = youPct >= rivalPct
+    ? `🏁 You ${youPct}% · Rival ghost ${rivalPct}% — you lead!`
+    : `🏁 You ${youPct}% · Rival ghost ${rivalPct}% — catch up!`;
 }
 function updateSidePanels() {
   $('best-line').textContent = bestLine();
@@ -136,15 +216,56 @@ function tryMove(dirName) {
     sfx.bump();
     return false;
   }
+  if (!state.gatesOpen && state.gates.some((g) => g.x === next.x && g.y === next.y)) {
+    banner('⛓ Portcullis barred — pull the brass lever to open it');
+    sfx.bump();
+    return false;
+  }
   state.player.x = next.x; state.player.y = next.y;
   state.steps++; state.score += 2;
+  state.trail.push({ x: next.x, y: next.y });
+  if (state.trail.length > 60) state.trail.shift();
   exploreAround(next.x, next.y, 3);
   sfx.step();
+  const charted = Math.floor(state.explored.size / state.grid.cells.length * 4);
+  if (charted > state.chartMilestone && charted < 4) {
+    state.chartMilestone = charted;
+    banner(`🗺 ${charted * 25}% charted — the map fills as you go`);
+    popup(next.x, next.y, `${charted * 25}% CHARTED`, '#4cc9f0');
+  }
   collectAt(next.x, next.y);
+  stepOnLeverOrPortal(next.x, next.y);
   checkWardenTouch();
   if (next.x === state.exit.x && next.y === state.exit.y) finishRun(true);
   updateHud();
   return true;
+}
+function stepOnLeverOrPortal(x, y) {
+  const onLever = state.lever && state.lever.x === x && state.lever.y === y;
+  if (onLever && !state.onLever) {
+    state.gatesOpen = !state.gatesOpen;
+    sfx.lever();
+    banner(state.gatesOpen ? '⚙ Lever pulled — portcullises OPEN, shortcuts unbarred!' : '⚙ Lever pulled — portcullises barred again');
+    popup(x, y, state.gatesOpen ? 'GATES OPEN!' : 'GATES BARRED', '#06d6a0');
+    burst(x, y, '#ffb703', 18);
+    state.score += 75;
+  }
+  state.onLever = onLever;
+  const portalIndex = state.portals.findIndex((p) => p.x === x && p.y === y);
+  if (portalIndex >= 0 && state.now >= state.portalCooldownUntil) {
+    const dest = state.portals[1 - portalIndex];
+    state.portalCooldownUntil = state.now + 1200;
+    burst(x, y, '#c77dff', 22);
+    state.player.x = dest.x; state.player.y = dest.y;
+    state.player.px = dest.x; state.player.py = dest.y;
+    state.path = [];
+    exploreAround(dest.x, dest.y, 4);
+    burst(dest.x, dest.y, '#4cc9f0', 22);
+    popup(dest.x, dest.y, '◉ PORTAL!', '#c77dff');
+    banner('◉ Portal — you pop out across the maze');
+    sfx.portal();
+    collectAt(dest.x, dest.y);
+  }
 }
 function collectAt(x, y) {
   for (const item of state.items) {
@@ -155,9 +276,19 @@ function collectAt(x, y) {
       continue;
     }
     item.taken = true;
-    if (item.kind === 'gem') { state.gems++; state.score += 100; if (state.mode === 'timeattack') state.timeLeft += 2; sfx.gem(); burst(x, y, '#4cc9f0'); }
+    state.combo = state.now < state.comboUntil ? state.combo + 1 : 1;
+    state.comboUntil = state.now + 6000;
+    const mult = Math.min(state.combo, 5);
+    if (item.kind === 'gem') {
+      state.gems++; state.score += 100 * mult;
+      if (state.mode === 'timeattack') state.timeLeft += 2;
+      sfx.gem(); if (mult > 1) sfx.combo(mult);
+      burst(x, y, '#4cc9f0');
+      popup(x, y, mult > 1 ? `+${100 * mult} 🔥×${mult}` : '+100', '#4cc9f0');
+    }
     else if (item.kind === 'key') {
-      state.keysHeld++; state.score += 250; sfx.key(); burst(x, y, '#ffb703', 20);
+      state.keysHeld++; state.score += 250 * mult; sfx.key(); burst(x, y, '#ffb703', 20);
+      popup(x, y, `🗝 +${250 * mult}`, '#ffb703');
       banner(state.keysHeld >= state.level.keys ? '🗝 Gate unlocked — run for the EXIT!' : `🗝 Key ${state.keysHeld}/${state.level.keys}`);
       if (state.keysHeld >= state.level.keys) sfx.door();
     }
@@ -174,7 +305,7 @@ function hurt(why) {
     state.shield = false; state.invulnerableUntil = state.now + 1500;
     banner('🛡 Shield absorbed the hit'); sfx.power(); updateHud(); return;
   }
-  state.hearts--; state.hits++;
+  state.hearts--; state.hits++; state.shakeUntil = state.now + 320; state.combo = 0;
   state.invulnerableUntil = state.now + 1800;
   state.score = Math.max(0, state.score - 150);
   sfx.hurt(); burst(state.player.x, state.player.y, '#ef476f', 18);
@@ -189,11 +320,12 @@ function checkWardenTouch() {
 }
 function moveWardens() {
   if (state.frozenUntil > state.now) return;
-  const toPlayer = bfs(state.grid, state.player);
+  const toPlayer = bfs(state.grid, state.player, blockedCells(false));
   for (const w of state.wardens) {
     const cell = state.grid.at(w.x, w.y);
     const options = DIRS.filter((d) => !cell.walls[d.wall])
-      .map((d) => ({ dir: d, cell: state.grid.at(w.x + d.dx, w.y + d.dy) })).filter((o) => o.cell);
+      .map((d) => ({ dir: d, cell: state.grid.at(w.x + d.dx, w.y + d.dy) }))
+      .filter((o) => o.cell && (state.gatesOpen || !state.gates.some((g) => g.x === o.cell.x && g.y === o.cell.y)));
     if (!options.length) continue;
     const distHere = toPlayer.dist.get(`${w.x},${w.y}`) ?? 99;
     let choice;
@@ -216,6 +348,7 @@ function echoPulse() {
   state.echoRing = { started: state.now };
   exploreAround(state.player.x, state.player.y, 7);
   state.score = Math.max(0, state.score - 25);
+  popup(state.player.x, state.player.y, '◎ ECHO', '#caf0f8');
   sfx.echo(); updateHud();
 }
 function showHint() {
@@ -223,8 +356,7 @@ function showHint() {
   const target = state.keysHeld < state.level.keys
     ? state.items.find((i) => i.kind === 'key' && !i.taken) : state.exit;
   if (!target) return;
-  const blocked = state.keysHeld < state.level.keys ? new Set([`${state.exit.x},${state.exit.y}`]) : new Set();
-  const result = bfs(state.grid, state.player, blocked);
+  const result = bfs(state.grid, state.player, blockedCells());
   state.hintPath = pathTo(result, target);
   state.hintUntil = state.now + 3000;
   state.score = Math.max(0, state.score - 50);
@@ -251,9 +383,14 @@ function finishRun(won, reason = '') {
     const diff = DIFFICULTY[save.settings.difficulty] || DIFFICULTY.normal;
     state.score = Math.round((state.score + 500 + timeBonus + gemBonus + heartBonus + chartBonus) * diff.score);
     stars = 1 + (seconds <= state.level.parSeconds ? 1 : 0) + (state.gems >= Math.ceil(state.level.gems * 0.6) && state.hits === 0 ? 1 : 0);
-    sfx.win(); burst(state.exit.x, state.exit.y, '#ffd166', 40);
+    sfx.win();
+    for (const color of ['#ffd166', '#4cc9f0', '#ef476f', '#06d6a0', '#c77dff'])
+      burst(state.exit.x, state.exit.y, color, 26);
+    popup(state.exit.x, state.exit.y, '★ GATE REACHED ★', '#ffd166');
   } else sfx.lose();
-  const result = { won, score: state.score, seconds, stars, gems: state.gems, steps: state.steps };
+  const grade = !won ? '—' : stars === 3 && seconds <= state.level.parSeconds * 0.75 ? 'S'
+    : stars === 3 ? 'A' : stars === 2 ? 'B' : 'C';
+  const result = { won, score: state.score, seconds, stars, gems: state.gems, steps: state.steps, grade };
   recordRun(result);
   if (won) recordWin(state.level, result);
   updateHud(); updateSidePanels();
@@ -326,13 +463,17 @@ function hideOverlay() {
 function showTitle() {
   stopPad();
   const modeCards = MODES.map((m) =>
-    `<button type="button" class="mode-card" data-mode="${m.id}"><b>${m.name}</b><span>${m.blurb}</span></button>`).join('');
+    `<button type="button" class="mode-card" data-mode="${m.id}"><b>${m.icon} ${m.name}</b><span>${m.blurb}</span></button>`).join('');
   showOverlay('Echo Cartographer', `
     <p><b>30 levels · 4 modes · 4 maze generators</b> (Backtracker, Kruskal, Prim, Wilson) across
-    5 realms. You are the cartographer: your lantern lights a few corridors, your
-    <b>echo pulse</b> reveals more, and the <b>map fills in as you walk</b>. Find the brass keys,
-    dodge the wardens and spike traps, gather gems — then reach the golden gate. Every run is
-    timed, stepped and scored, and earns up to ★★★.</p>
+    5 realms. Your lantern lights a few corridors, your <b>echo pulse</b> reveals more, and the
+    <b>blueprint map fills with light as you walk</b>. Find the brass keys, pull the lever to unbar
+    portcullis shortcuts, hop the portals, chain gem combos, outrun the rival ghost — then reach
+    the golden EXIT. Every run is timed, stepped, scored and graded S/A/B/C.</p>
+    <div class="feature-row">
+      <span>🗝 keys + locked EXIT</span><span>◉ portals</span><span>⚙ lever + portcullises</span>
+      <span>🧭 compass</span><span>🔥 combo ×5</span><span>🏁 rival race</span><span>◎ echo pulse</span>
+    </div>
     <div class="mode-grid">${modeCards}</div>
     <p>★ ${totalStars()}/90 campaign stars · ${bestLine()}</p>
     <div class="row">
@@ -381,6 +522,8 @@ function showTutorial() {
       <li><b>Your map fills as you go.</b> Explored corridors stay charted on the minimap; fog hides the rest.</li>
       <li><b>Echo pulse</b> (<kbd>Space</kbd>) spends a charge to reveal a wide ring. <b>Hint</b> (<kbd>H</kbd>) draws the route for −50. <b>Freeze</b> (<kbd>F</kbd>) stops wardens for 5s.</li>
       <li><b>Wardens</b> chase when you are near; <b>spike traps</b> cost a heart. A shield absorbs one hit; swift boots, hearts and echo orbs are scattered in the maze.</li>
+      <li><b>Portals ◉</b> come in pairs — step in one ring, pop out of the other across the maze. <b>Portcullises ⛓</b> bar shortcut corridors until you step on the <b>brass lever</b>; wardens cannot pass a barred gate either, so a lever can save your life.</li>
+      <li><b>Compass 🧭</b> needle on your lantern points to the nearest key (then the EXIT) with its step count. <b>Combos 🔥:</b> grab gems/keys within 6 seconds of each other to multiply points up to ×5. The <b>rival ghost 🏁</b> bar races you to par time.</li>
       <li><b>Score</b> comes from gems, keys, hearts kept, how much you charted and beating par time. ★★★ = par time + most gems + no hits.</li>
       <li><b>Time Attack:</b> gems add 2s, hourglasses 12s. <b>Endless:</b> each depth is bigger. <b>Daily:</b> one seed for everyone.</li>
     </ol>
@@ -435,7 +578,11 @@ function showEndScreen(result, bonuses) {
   const nextLabel = state.mode === 'campaign' && level.index < 29 ? `Next: Level ${level.index + 2}`
     : state.mode === 'endless' ? `Descend to Depth ${level.index + 2}`
     : state.mode === 'timeattack' ? 'Next sprint' : null;
+  const chartedPct = Math.round(100 * state.explored.size / state.grid.cells.length);
+  const nextChart = state.mode === 'campaign' && level.index < 29 ? CAMPAIGN[level.index + 1] : null;
+  const bar = (label, pct) => `<div class="grade-bar"><span>${label}</span><i><b style="width:${Math.min(100, pct)}%"></b></i><em>${Math.min(100, Math.round(pct))}%</em></div>`;
   showOverlay(result.won ? 'Gate reached!' : 'Chart unfinished', `
+    <div class="end-grid"><div>
     ${result.won ? `<div class="stars" aria-label="${result.stars} of 3 stars">${'★'.repeat(result.stars)}${'☆'.repeat(3 - result.stars)}</div>` : `<p>${bonuses.reason}</p>`}
     <table class="score-table">
       <tr><td>Time</td><td>${fmtTime(result.seconds)} (par ${fmtTime(level.parSeconds)})</td></tr>
@@ -445,7 +592,17 @@ function showEndScreen(result, bonuses) {
       ${result.won ? `<tr><td>Time bonus</td><td>+${bonuses.timeBonus}</td></tr>
       <tr><td>Gem / heart / chart bonuses</td><td>+${bonuses.gemBonus + bonuses.heartBonus + bonuses.chartBonus}</td></tr>` : ''}
       <tr><td><b>Score</b></td><td>${result.score.toLocaleString()}</td></tr>
-    </table>
+    </table></div>
+    <div class="grade-card">
+      <div class="grade-letter">${result.grade || '—'}</div>
+      <p class="grade-word">${result.won ? `Grade ${result.grade} cartographer` : 'The rival ghost wins this chart'}</p>
+      ${bar('⏱ vs par', 100 * level.parSeconds / Math.max(1, result.seconds))}
+      ${bar('◆ gems', 100 * result.gems / Math.max(1, level.gems))}
+      ${bar('🗺 charted', chartedPct)}
+      ${nextChart ? `<p class="next-chart">Next chart: <b>Level ${nextChart.index + 1} · ${nextChart.name}</b><br>
+        ${THEMES[nextChart.theme].name} realm · ${generatorById(nextChart.generator).name} maze ·
+        ${nextChart.cols}×${nextChart.rows} · ${nextChart.keys} keys · ${nextChart.wardens} wardens · par ${fmtTime(nextChart.parSeconds)}</p>` : ''}
+    </div></div>
     <p>${bestLine()}</p>
     <div class="row">
       ${result.won && nextLabel ? `<button type="button" class="primary" id="ov-next">${nextLabel} →</button>` : ''}
@@ -488,9 +645,8 @@ board.addEventListener('pointerdown', (event) => {
   const cellY = Math.floor((py - state.view.oy) / state.view.cs);
   const target = state.grid.at(cellX, cellY);
   if (!target) return;
-  const blocked = state.keysHeld < state.level.keys ? new Set([`${state.exit.x},${state.exit.y}`]) : new Set();
-  const result = bfs(state.grid, state.player, blocked);
-  if (!result.dist.has(`${cellX},${cellY}`)) { banner('No route there yet — the gate is locked'); return; }
+  const result = bfs(state.grid, state.player, blockedCells());
+  if (!result.dist.has(`${cellX},${cellY}`)) { banner('No route there yet — a gate is barred'); return; }
   state.path = pathTo(result, target).slice(1);
   board.focus({ preventScroll: true });
 });
@@ -516,29 +672,34 @@ $('btn-menu').addEventListener('click', showTitle);
 
 // ---------- screenshot presets (?shot=cover|title|fog|win) — real game states, deterministic seeds ----------
 function shotPreset(name) {
-  if (name === 'title') { newRun(CAMPAIGN[12], 'campaign'); showTitle(); return; }
+  if (name === 'title') {
+    newRun(CAMPAIGN[10], 'campaign');
+    presetMidRun(0.5);
+    showTitle();
+    return;
+  }
   if (name === 'fog') {
     newRun(CAMPAIGN[20], 'campaign');
     presetMidRun(0.45);
-    banner('Level 21 · Unlit Margin — fog of war, 3 keys');
+    banner('Level 21 · Unlit Margin — blueprint fog, 3 keys, portals + portcullises', 60000);
     return;
   }
   if (name === 'win') {
     newRun(CAMPAIGN[5], 'campaign');
     presetMidRun(0.9);
-    state.elapsed = 58; state.gems = 7; state.keysHeld = state.level.keys; state.score = 1450;
+    state.elapsed = 52; state.gems = 7; state.keysHeld = state.level.keys; state.score = 2100;
     finishRun(true);
     return;
   }
-  // cover: a dense mid-run frame — maze, fog edge, wardens, keys, minimap half charted, HUD counted.
-  newRun(CAMPAIGN[12], 'campaign');
-  presetMidRun(0.55);
-  banner('Level 13 · Frozen Ink — find 2 keys, dodge the wardens');
+  // cover: dense mid-run frame — blueprint maze, echo ring, combo, wardens, race bar, minimap charted.
+  newRun(CAMPAIGN[10], 'campaign');
+  presetMidRun(0.52);
+  banner('Level 11 · Smoke Signals — keys, portals, portcullises, rival ghost', 60000);
 }
 function presetMidRun(fraction) {
   const route = pathTo(bfs(state.grid, state.player), state.exit);
   const stop = route[Math.floor(route.length * fraction)] || route[route.length - 1];
-  for (const step of route.slice(0, route.indexOf(stop) + 1)) exploreAround(step.x, step.y, 3);
+  for (const step of route.slice(0, route.indexOf(stop) + 1)) exploreAround(step.x, step.y, 2);
   state.player.x = stop.x; state.player.y = stop.y; state.player.px = stop.x; state.player.py = stop.y;
   state.steps = Math.floor(route.length * fraction);
   state.elapsed = 74.6; state.startedAt = performance.now() - 74600;
@@ -549,11 +710,18 @@ function presetMidRun(fraction) {
   for (const item of state.items) if (item.kind === 'key' && state.keysHeld > 0) { item.taken = true; break; }
   let collected = 0;
   for (const item of state.items) if (item.kind === 'gem' && collected < state.gems) { item.taken = true; collected++; }
-  exploreAround(stop.x, stop.y, 7);
+  exploreAround(stop.x, stop.y, 6);
   exploreAround(state.exit.x, state.exit.y, 3);
+  for (const portal of state.portals) exploreAround(portal.x, portal.y, 1);
+  for (const gate of state.gates) exploreAround(gate.x, gate.y, 1);
+  if (state.lever) exploreAround(state.lever.x, state.lever.y, 1);
+  state.trail = route.slice(Math.max(0, route.indexOf(stop) - 24), route.indexOf(stop) + 1);
+  state.combo = 3; state.comboUntil = performance.now() + 60000;
   state.hintPath = route.slice(route.indexOf(stop) + 1);
   state.hintUntil = performance.now() + 60000;
   state.echoUntil = performance.now() + 60000;
+  state.echoRing = { started: performance.now() - 260 };
+  popup(stop.x, stop.y, '+300 🔥×3', '#4cc9f0');
   updateHud();
 }
 
